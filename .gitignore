@@ -1,0 +1,11 @@
+# 비밀 정보 — 절대 커밋하지 않는다
+.env
+*.key
+.streamlit/secrets.toml
+
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.DS_Store
+Thumbs.db
