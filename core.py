@@ -125,7 +125,7 @@ def out_of_range(row: pd.Series, train_range: dict) -> list[str]:
         if c in ("doy_sin", "doy_cos") or c not in row or pd.isna(row[c]):
             continue
         if row[c] < lo or row[c] > hi:
-            bad.append(f"{FEATURE_NAMES.get(c, '수온')} {row[c]:+.2f} (학습 범위 {lo:+.2f}~{hi:+.2f})")
+            bad.append(f"{FEATURE_NAMES.get(c, '수온')} {row[c]:+.2f} (학습 범위 {lo:+.2f}–{hi:+.2f})")
     return bad
 
 

@@ -212,6 +212,26 @@ with tab_now:
         st.altair_chart(prob_chart(p_show, stage, hs=("p3", "p5", "p7"), cap=cap), width="stretch")
         st.caption("임계값을 넘은 날(열파 중 포함)은 예측 대상이 아니라 선을 끊었습니다 — 검증과 같은 날만 그립니다. 점선 = 주의·경보 문턱, 점점선 = 보정 상한.")
 
+    with st.expander("🧪 오늘 수온을 직접 넣어 보기 (시연 · 범위 밖 값 시험)"):
+        st.caption(f"위성 기준일({last:%Y-%m-%d})의 수온만 바꿔 넣고, 앞의 99일은 실제 위성 값을 그대로 씁니다. "
+                   f"학습 때 본 수온 범위: {sm['train_range']['sst'][0]:.1f}–{sm['train_range']['sst'][1]:.1f}℃, "
+                   f"편차 {sm['train_range']['sst_anom'][0]:+.1f}–{sm['train_range']['sst_anom'][1]:+.1f}℃.")
+        v = st.number_input("오늘 수온 (℃)", min_value=-100.0, max_value=100.0, value=float(round(row["sst"], 2)),
+                            step=0.1, format="%.2f", key=f"manual_{site}")
+        s2 = f_rt["sst"].copy()
+        s2.loc[last] = v
+        f2 = core.make_features(s2, clim)
+        p2 = core.predict(f2, model)
+        if not (core.SST_PLAUSIBLE[0] < v < core.SST_PLAUSIBLE[1]):
+            st.error(f"{v:.2f}℃는 바닷물 수온으로 불가능한 값입니다({core.SST_PLAUSIBLE[0]:.0f}–{core.SST_PLAUSIBLE[1]:.0f}℃ 밖). "
+                     "자료 오류로 보고 예측하지 않습니다.")
+        banner(core.status(f2.loc[last], p2.loc[last], sm, stage), f"직접 넣은 값 {v:.2f}℃ 기준 (실제 관측이 아님)")
+        mm = st.columns(4)
+        mm[0].metric("평년 대비", "—" if pd.isna(f2.loc[last, "sst_anom"]) else f"{f2.loc[last, 'sst_anom']:+.2f}℃")
+        for j, h in enumerate((7, 5, 3)):
+            q = p2.loc[last, f"p{h}"]
+            mm[1 + j].metric(f"{h}일 안 시작", "—" if pd.isna(q) else f"{q:.0%}")
+
     if st.session_state.get("key"):
         st.markdown("##### 기상청 실측 (참고 — 예측에 쓰지 않음)")
         live = st.session_state.setdefault("live", {})
