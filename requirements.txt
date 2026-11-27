@@ -2,6 +2,6 @@ streamlit>=1.40
 altair>=5
 pandas>=2.2
 numpy
-scikit-learn==1.8.0
+scikit-learn==1.9.1
 joblib
 requests

@@ -1,0 +1,155 @@
+{
+ "sites": {
+  "ulleungdo": {
+   "cal_method": "isotonic",
+   "trained_through": "2024-12-31",
+   "calibrated_on": "2015~2025 전진 예측",
+   "data_through": "2026-09-27",
+   "deploy_year": 2026,
+   "base_rate": {
+    "3": 0.0279,
+    "5": 0.0442,
+    "7": 0.0598
+   },
+   "alert": {
+    "watch": {
+     "threshold": 0.15,
+     "detected": "37/44",
+     "detect": 0.841,
+     "one_in": 3.19,
+     "alarm_days_yr": 41.27,
+     "lead": 4.38,
+     "matches_report": true
+    },
+    "warn": {
+     "threshold": 0.25,
+     "detected": "28/44",
+     "detect": 0.636,
+     "one_in": 2.66,
+     "alarm_days_yr": 22.86,
+     "lead": 3.93,
+     "matches_report": true
+    }
+   },
+   "deploy_vs_forward_max_diff": 0.0,
+   "train_range": {
+    "sst_anom": [
+     -4.55,
+     2.183
+    ],
+    "gap_to_thresh": [
+     0.001,
+     5.939
+    ],
+    "d_anom_3": [
+     -3.808,
+     2.678
+    ],
+    "d_anom_7": [
+     -4.736,
+     4.008
+    ],
+    "sst_ma7": [
+     8.549,
+     27.529
+    ],
+    "doy_sin": [
+     -1.0,
+     1.0
+    ],
+    "doy_cos": [
+     -1.0,
+     1.0
+    ],
+    "sst": [
+     8.24,
+     26.74
+    ]
+   },
+   "feature_max_diff": 0.00010000000000609521,
+   "feature_days": 13054,
+   "p7_max_seen": 1.0
+  },
+  "ulsan": {
+   "cal_method": "platt",
+   "trained_through": "2024-12-31",
+   "calibrated_on": "2015~2025 전진 예측",
+   "data_through": "2026-09-28",
+   "deploy_year": 2026,
+   "base_rate": {
+    "3": 0.026,
+    "5": 0.0414,
+    "7": 0.0571
+   },
+   "alert": {
+    "watch": {
+     "threshold": 0.15,
+     "detected": "37/53",
+     "detect": 0.698,
+     "one_in": 3.27,
+     "alarm_days_yr": 47.57,
+     "lead": 5.19,
+     "matches_report": true
+    },
+    "warn": {
+     "threshold": 0.3,
+     "detected": "19/53",
+     "detect": 0.358,
+     "one_in": 2.0,
+     "alarm_days_yr": 12.68,
+     "lead": 4.79,
+     "matches_report": true
+    }
+   },
+   "deploy_vs_forward_max_diff": 0.0,
+   "train_range": {
+    "sst_anom": [
+     -3.902,
+     2.079
+    ],
+    "gap_to_thresh": [
+     0.001,
+     5.665
+    ],
+    "d_anom_3": [
+     -4.276,
+     3.143
+    ],
+    "d_anom_7": [
+     -4.505,
+     3.842
+    ],
+    "sst_ma7": [
+     11.877,
+     28.584
+    ],
+    "doy_sin": [
+     -1.0,
+     1.0
+    ],
+    "doy_cos": [
+     -1.0,
+     1.0
+    ],
+    "sst": [
+     11.22,
+     27.95
+    ]
+   },
+   "feature_max_diff": 0.00010000000000642828,
+   "feature_days": 13055,
+   "p7_max_seen": 0.775
+  }
+ },
+ "stage": {
+  "ulsan": {
+   "watch": 0.15,
+   "warn": 0.3
+  },
+  "ulleungdo": {
+   "watch": 0.15,
+   "warn": 0.25
+  }
+ },
+ "built_from": "C:\\Users\\user\\AppData\\Local\\Temp\\claude\\ec29f026d20d029c\\2ae528f1-b10d-439f-b6e8-9b7b51a59570\\scratchpad\\bweek\\해양열파\\mhw_01"
+}
