@@ -1,10 +1,7 @@
-"""해양열파 시작 예측 웹앱 — 공통 계산 (자료 읽기 · 피처 · 예측 · 단계 판정)
+"""계산 — 위성 수온 → 피처 7개 → 3·5·7일 열파 시작 확률 → 단계·경고.
 
-모델과 규칙은 최종 보고서(김윤섭, 2026-11-17)와 브랜치 b-week5-7 의 검증 결과를 그대로 따른다.
-  - 모델: models/final_<site>.joblib = B2 로지스틱(수온 파생 7개) + 지점별 보정(울산 Platt, 울릉도 isotonic)
-          모델 1995~2024 학습 + 보정기 2015~2025 전진 예측 — 경보 문턱을 정한 검증 조합과 같다.
-  - 피처: A 전처리(build_features.py)·B 계약(b_adapt_A.py)과 같은 규칙. 모든 창은 과거만 본다.
-  - 단계: h=7 보정 확률. 주의 ≥0.15, 경보 ≥0.30(울산)·≥0.25(울릉도). 2016~2026 전진 검증으로 정한 문턱.
+근거: 최종 보고서(2026-11-17)
+  1장 열파 정의 · 4장 B2의 7개 변수 · 6장 최종 모델(지점별 보정) · 7장 경보 문턱 · 9장 믿으면 안 되는 조건 · 11장 앱 연결
 """
 from __future__ import annotations
 
@@ -15,167 +12,114 @@ import joblib
 import numpy as np
 import pandas as pd
 
-import b_final  # noqa: F401  — 보정기(Platt) 피클 해제에 필요
+import b_final  # noqa: F401  (Platt 피클 해제)
 
 ROOT = Path(__file__).resolve().parent
-ASSETS, MODELS = ROOT / "assets", ROOT / "models"
-
-HORIZONS = (3, 5, 7)
-MIN_DURATION = 5
-NEAR_THRESH = 0.2          # 잠정값이 확정되면 초과 여부가 뒤집힐 수 있는 폭 (보고서 9장)
-SST_PLAUSIBLE = (-2.0, 35.0)  # 이 밖이면 자료 오류로 본다
-
 SITES = {
-    "ulleungdo": {"name": "울릉도", "oisst": (37.375, 131.125), "asos": "115", "buoy": "21229",
-                  "desc": "외해 · 해류와 소용돌이가 수온 변동을 주도"},
-    "ulsan": {"name": "울산", "oisst": (35.375, 129.875), "asos": "152", "buoy": "22189",
-              "desc": "연안 · 여름 남풍 용승 (격자는 연안에서 약 50km 밖)"},
+    "ulsan": {"name": "울산", "grid": (35.375, 129.875), "note": "연안 · 격자는 연안에서 약 50km 밖 (여름 용승·냉수대는 보이지 않음)"},
+    "ulleungdo": {"name": "울릉도", "grid": (37.375, 131.125), "note": "외해 · 해류·소용돌이가 주도"},
 }
-FEATURE_NAMES = {"sst_anom": "수온 편차", "gap_to_thresh": "임계값까지 남은 온도", "d_anom_3": "편차 3일 변화",
-                 "d_anom_7": "편차 7일 변화", "sst_ma7": "7일 평균 수온", "doy_sin": "계절(sin)", "doy_cos": "계절(cos)"}
+COLS = ["sst_anom", "gap_to_thresh", "d_anom_3", "d_anom_7", "sst_ma7", "doy_sin", "doy_cos"]
 
-STAGE_COLOR = {"평소": "#2E7D32", "주의": "#E69F00", "경보": "#C0392B", "열파 진행 중": "#7B1FA2",
-               "임계값 초과": "#8E44AD", "판정 불가": "#777777"}
+# 7장 경보 단계 (h=7, 보정 확률, 2016~2026 전진 검증)
+STAGE = {
+    "ulsan": {"주의": dict(t=0.15, detect="70% (37/53)", one_in=3.3, days=48, lead=5.2),
+              "경보": dict(t=0.30, detect="36% (19/53)", one_in=2.0, days=13, lead=4.8)},
+    "ulleungdo": {"주의": dict(t=0.15, detect="84% (37/44)", one_in=3.2, days=41, lead=4.4),
+                  "경보": dict(t=0.25, detect="64% (28/44)", one_in=2.7, days=23, lead=3.9)},
+}
+COLOR = {"평소": "#2E7D32", "주의": "#E69F00", "경보": "#C0392B", "열파 진행 중": "#7B1FA2", "임계값 초과": "#8E44AD", "판정 불가": "#777"}
+SST_OK = (-2.0, 35.0)
 
 
-# ---------------------------------------------------------------- 자료
-def meta() -> dict:
-    return json.loads((ASSETS / "meta.json").read_text(encoding="utf-8"))
+def meta():
+    return json.loads((ROOT / "assets/meta.json").read_text(encoding="utf-8"))
+
+
+def load_model(site):
+    return joblib.load(ROOT / "models" / f"final_{site}.joblib")
 
 
 def load_clim(site):
-    return pd.read_csv(ASSETS / f"clim_{site}.csv")
+    return pd.read_csv(ROOT / "assets" / f"clim_{site}.csv")
 
 
-def load_history(site) -> pd.Series:
-    d = pd.read_csv(ASSETS / f"sst_{site}.csv", parse_dates=["date"])
-    return d.set_index("date")["sst"]
+def load_cases():
+    return pd.read_csv(ROOT / "assets/cases.csv", parse_dates=["date"])
 
 
-def load_events(site) -> pd.DataFrame:
-    return pd.read_csv(ASSETS / f"events_{site}.csv", parse_dates=["start_date", "end_date"])
-
-
-def load_replay(site) -> pd.DataFrame:
-    return pd.read_csv(ASSETS / f"replay_{site}.csv", parse_dates=["date"]).set_index("date")
-
-
-def load_model(site) -> dict:
-    return joblib.load(MODELS / f"final_{site}.joblib")
-
-
-def prob_cap(model: dict) -> float | None:
-    """isotonic 보정의 상단 (울릉도 약 0.34). Platt 은 상한이 없다."""
-    cal = model["calibrator"][7]
-    return float(np.max(cal.y_thresholds_)) if hasattr(cal, "y_thresholds_") else None
-
-
-# ---------------------------------------------------------------- 피처 · 예측
-def doy366(idx: pd.DatetimeIndex) -> np.ndarray:
-    d = idx.dayofyear.values.copy()
-    d[(~idx.is_leap_year) & (idx.month > 2)] += 1
-    return d
-
-
-def run_length(flag: pd.Series) -> pd.Series:
-    return flag.astype(int).groupby((~flag).cumsum()).cumsum()
-
-
-def make_features(sst: pd.Series, clim_tab: pd.DataFrame) -> pd.DataFrame:
-    """일별 수온 → 모델 입력 7개 + 화면용 값. 모든 창은 과거만 본다."""
+def features(sst: pd.Series, clim: pd.DataFrame) -> pd.DataFrame:
+    """일별 수온 → 7개 변수. 모든 창은 과거만 본다 (보고서 2·3장)."""
     idx = pd.date_range(sst.index.min(), sst.index.max(), freq="D")
-    sst = sst.reindex(idx).astype(float)
-    sst = sst.where((sst > SST_PLAUSIBLE[0]) & (sst < SST_PLAUSIBLE[1]))   # 물리적으로 불가능한 값은 결측 처리
-    d = doy366(idx)
-    clim = pd.Series(clim_tab["clim"].values[d - 1], index=idx)
-    thresh = pd.Series(clim_tab["thresh"].values[d - 1], index=idx)
-    anom = sst - clim
+    s = sst.reindex(idx).astype(float)
+    s = s.where((s > SST_OK[0]) & (s < SST_OK[1]))          # 물리적으로 불가능한 값은 결측
+    doy = idx.dayofyear.values.copy()
+    doy[(~idx.is_leap_year) & (idx.month > 2)] += 1          # 윤년 달력 (2/29 = 60)
     f = pd.DataFrame(index=idx)
-    f["sst"], f["clim"], f["thresh"] = sst, clim, thresh
-    f["sst_anom"] = anom
-    f["gap_to_thresh"] = thresh - sst
-    f["d_anom_3"] = anom - anom.shift(3)
-    f["d_anom_7"] = anom - anom.shift(7)
-    f["sst_ma7"] = sst.rolling(7, min_periods=4).mean()
-    f["doy_sin"] = np.sin(2 * np.pi * d / 366)
-    f["doy_cos"] = np.cos(2 * np.pi * d / 366)
-    f["exceed_run"] = run_length(sst > thresh)
-    f.index.name = "date"
+    f["sst"] = s
+    f["clim"] = clim["clim"].values[doy - 1]
+    f["thresh"] = clim["thresh"].values[doy - 1]
+    f["sst_anom"] = f["sst"] - f["clim"]
+    f["gap_to_thresh"] = f["thresh"] - f["sst"]
+    f["d_anom_3"] = f["sst_anom"] - f["sst_anom"].shift(3)
+    f["d_anom_7"] = f["sst_anom"] - f["sst_anom"].shift(7)
+    f["sst_ma7"] = f["sst"].rolling(7, min_periods=4).mean()
+    f["doy_sin"] = np.sin(2 * np.pi * doy / 366)
+    f["doy_cos"] = np.cos(2 * np.pi * doy / 366)
+    over = f["sst"] > f["thresh"]
+    f["exceed_run"] = over.astype(int).groupby((~over).cumsum()).cumsum()
     return f
 
 
-def predict(feats: pd.DataFrame, model: dict) -> pd.DataFrame:
-    """날짜별 h일 안 열파 시작 확률 (b_final.predict_today 와 같은 계산). 피처가 빠진 날은 빈칸."""
-    cols = model["cols"]
-    ok = feats[cols].notna().all(axis=1).values
-    out = pd.DataFrame(index=feats.index)
-    for h in HORIZONS:
-        p = np.full(len(feats), np.nan)
+def predict(f: pd.DataFrame, model: dict) -> pd.DataFrame:
+    """b_final.predict_today 와 같은 계산을 날짜마다."""
+    ok = f[COLS].notna().all(axis=1).values
+    out = pd.DataFrame(index=f.index)
+    for h in (3, 5, 7):
+        p = np.full(len(f), np.nan)
         if ok.any():
-            raw = np.asarray(model["model"][h].predict_proba(feats.loc[ok, cols]))[:, 1]
+            raw = np.asarray(model["model"][h].predict_proba(f.loc[ok, COLS]))[:, 1]
             p[ok] = model["calibrator"][h].predict(raw)
         out[f"p{h}"] = p
     return out
 
 
-def out_of_range(row: pd.Series, train_range: dict) -> list[str]:
-    """학습 때 본 범위 밖인 입력 (로지스틱이 외삽한다)."""
-    bad = []
-    for c, (lo, hi) in train_range.items():
-        if c in ("doy_sin", "doy_cos") or c not in row or pd.isna(row[c]):
-            continue
-        if row[c] < lo or row[c] > hi:
-            bad.append(f"{FEATURE_NAMES.get(c, '수온')} {row[c]:+.2f} (학습 범위 {lo:+.2f}–{hi:+.2f})")
-    return bad
-
-
-def status(row: pd.Series, pred: pd.Series, site_meta: dict, stage: dict) -> dict:
-    """화면 맨 위 판정. stage = {"watch": 0.15, "warn": 0.30}."""
-    run = int(row["exceed_run"]) if pd.notna(row["exceed_run"]) else 0
-    p7 = pred.get("p7", np.nan)
-    br7 = site_meta["base_rate"]["7"]
-    alert = site_meta["alert"]
-    notes = []
-    if pd.isna(row["sst"]):
-        return dict(stage="판정 불가", text="오늘 수온이 없거나 물리적으로 불가능한 값이라 판정하지 않습니다", notes=notes)
-    if abs(row["gap_to_thresh"]) <= NEAR_THRESH:
-        notes.append("수온이 임계값 ±0.2℃ 안입니다. 위성 잠정값이 확정되면 초과 여부가 바뀔 수 있습니다")
-    rng = {k: v for k, v in site_meta["train_range"].items() if not (run > 0 and k == "gap_to_thresh")}
-    oor = out_of_range(row, rng)
-    if oor:
-        notes.append("학습 범위 밖 입력: " + " · ".join(oor) + " — 확률을 믿기 어렵습니다")
-    if run >= MIN_DURATION:
-        return dict(stage="열파 진행 중",
-                    text=f"임계값 초과 {run}일째 · 평년보다 {row['sst_anom']:+.2f}℃ — 새 열파의 '시작'을 예측하는 날이 아닙니다",
-                    notes=notes)
-    if pd.isna(p7):
-        return dict(stage="판정 불가", text="최근 수온이 부족해 7개 피처를 만들 수 없습니다", notes=notes)
-    if run > 0:
-        notes.insert(0, "경보 문턱은 '임계값 아래인 날'로만 검증했습니다. 지금 확률은 참고로만 보세요")
-        return dict(stage="임계값 초과",
-                    text=f"오늘 임계값을 넘었습니다({run}일째). 5일 연속 넘으면 열파로 확정됩니다 · 7일 확률 {p7:.0%}",
-                    notes=notes)
-    if p7 >= stage["warn"]:
-        a = alert["warn"]
-        return dict(stage="경보", text=f"7일 안 시작 확률 {p7:.0%} — 이 단계는 과거에 {a['one_in']:.1f}번 중 1번 실제 열파로 이어졌습니다",
-                    notes=notes)
-    if p7 >= stage["watch"]:
-        a = alert["watch"]
-        return dict(stage="주의", text=f"7일 안 시작 확률 {p7:.0%} — 이 단계는 과거에 {a['one_in']:.1f}번 중 1번 실제 열파로 이어졌습니다",
-                    notes=notes)
-    return dict(stage="평소", text=f"7일 안 시작 확률 {p7:.0%} (평소 {br7:.0%}의 {p7 / br7:.1f}배)", notes=notes)
-
-
-def stage_of(p7: float, run: int, stage: dict) -> str:
-    if run >= MIN_DURATION:
+def stage_of(p7: float, run: int, site: str) -> str:
+    if run >= 5:
         return "열파 진행 중"
-    if pd.isna(p7):
-        return "판정 불가" if run == 0 else "임계값 초과"
     if run > 0:
         return "임계값 초과"
-    return "경보" if p7 >= stage["warn"] else ("주의" if p7 >= stage["watch"] else "평소")
+    if pd.isna(p7):
+        return "판정 불가"
+    s = STAGE[site]
+    return "경보" if p7 >= s["경보"]["t"] else ("주의" if p7 >= s["주의"]["t"] else "평소")
 
 
-def segments(s: pd.Series) -> pd.Series:
-    """빈칸에서 선을 끊기 위한 구간 번호."""
-    return s.isna().cumsum()
+def judge(row: pd.Series, pr: pd.Series, site: str, m: dict) -> dict:
+    """맨 위 판정 한 줄과 경고 (보고서 9장)."""
+    notes = []
+    if pd.isna(row["sst"]):
+        return dict(stage="판정 불가", text="수온이 없거나 바닷물로 불가능한 값이라 판정하지 않습니다", notes=notes)
+    run = int(row["exceed_run"])
+    p7 = pr["p7"]
+    if abs(row["gap_to_thresh"]) <= 0.2:
+        notes.append("오늘 수온이 임계값 ±0.2℃ 안입니다. 위성 잠정값이 확정되면 초과 여부가 바뀔 수 있습니다")
+    rng = m["train_range"]
+    bad = [f"{c} {row[c]:+.2f} (학습 {lo:+.2f}–{hi:+.2f})" for c, (lo, hi) in rng.items()
+           if not (run > 0 and c == "gap_to_thresh") and pd.notna(row[c]) and not lo <= row[c] <= hi]
+    if bad:
+        notes.append("학습 때 본 적 없는 값이라 로지스틱이 외삽합니다: " + ", ".join(bad))
+    st = stage_of(p7, run, site)
+    if st == "열파 진행 중":
+        text = f"임계값 초과 {run}일째 · 평년보다 {row['sst_anom']:+.2f}℃ — 새 열파 '시작'을 예측하는 날이 아닙니다"
+    elif st == "임계값 초과":
+        text = f"오늘 임계값을 넘었습니다({run}일째). 5일 연속이면 열파로 확정됩니다"
+        notes.insert(0, "경보 문턱은 임계값 아래인 날로만 검증했습니다. 이 날의 확률은 참고만 하세요")
+    elif st == "판정 불가":
+        text = "최근 수온이 부족해 7개 변수를 만들 수 없습니다"
+    else:
+        br = m["base_rate"]["7"]
+        text = f"7일 안 시작 확률 {p7:.0%} (평소 {br:.0%}의 {p7 / br:.1f}배)"
+        if st in ("주의", "경보"):
+            text += f" — 이 단계는 과거에 {STAGE[site][st]['one_in']}번 중 1번 실제 열파로 이어졌습니다"
+    return dict(stage=st, text=text, notes=notes)
